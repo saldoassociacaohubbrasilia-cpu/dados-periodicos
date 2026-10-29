@@ -901,6 +901,317 @@ function fecharModalTurma() {
     document.getElementById('modal-turma').hidden = true;
 }
 
+// ============================================================
+// Aba 5 · Uso da Plataforma (Google Analytics 4)
+// Dado agregado do site, não depende do filtro de trilha — por isso só
+// carrega quando a aba é aberta (e quando o período muda), não junto
+// com carregarDashboard.
+// ============================================================
+let chartUsoSerie = null;
+let chartUsoDispositivos = null;
+let chartUsoNovosRecorrentes = null;
+let usoCarregado = false;
+let usoColetaInicio = null; // vem do backend na primeira resposta
+let usoUltimoPeriodo = null; // período que está na tela (vem do backend)
+
+const NOMES_DISPOSITIVO = { desktop: 'Computador', mobile: 'Celular', tablet: 'Tablet' };
+const DIAS_CURTOS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+// Eventos automáticos da tag do GA4 — os que não estão aqui aparecem só pelo nome.
+const DESCRICAO_EVENTOS = {
+    page_view: 'Abriu uma página',
+    session_start: 'Começou uma visita',
+    first_visit: 'Primeiro acesso naquele aparelho',
+    user_engagement: 'Ficou com a página em primeiro plano',
+    scroll: 'Rolou a página até o fim',
+    click: 'Clicou em link para fora do site',
+    form_start: 'Começou a preencher um formulário',
+    form_submit: 'Enviou um formulário',
+    file_download: 'Baixou um arquivo',
+    video_start: 'Começou um vídeo',
+    video_progress: 'Assistiu parte de um vídeo',
+    video_complete: 'Terminou um vídeo',
+};
+
+function isoLocal(d) {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function rotuloData(iso) {
+    const [, mes, dia] = iso.split('-');
+    return `${dia}/${mes}`;
+}
+
+function periodoUsoSelecionado() {
+    const escolha = document.getElementById('uso-periodo').value;
+    if (escolha === 'custom') {
+        return { inicio: document.getElementById('uso-inicio').value, fim: document.getElementById('uso-fim').value };
+    }
+    const fim = new Date();
+    if (escolha === 'tudo') return { inicio: usoColetaInicio || '', fim: isoLocal(fim) };
+    const inicio = new Date();
+    inicio.setDate(inicio.getDate() - (Number(escolha) - 1));
+    return { inicio: isoLocal(inicio), fim: isoLocal(fim) };
+}
+
+async function carregarUsoPlataforma() {
+    const { inicio, fim } = periodoUsoSelecionado();
+    const aviso = document.getElementById('uso-aviso');
+    const carregando = document.getElementById('uso-carregando');
+    if (inicio && fim && inicio > fim) {
+        aviso.textContent = 'A data inicial precisa ser antes da final.';
+        aviso.hidden = false;
+        return;
+    }
+    const params = new URLSearchParams({ agrupamento: document.getElementById('uso-agrupamento').value });
+    if (inicio) params.set('inicio', inicio);
+    if (fim) params.set('fim', fim);
+
+    carregando.hidden = false;
+    aviso.hidden = true;
+    try {
+        const res = await fetchAutenticado(`${API_BASE}/uso-plataforma?${params}`);
+        if (!res.ok) {
+            const corpo = await res.json().catch(() => ({}));
+            throw new Error(typeof corpo.detail === 'string' ? corpo.detail : `Erro na API: ${res.status}`);
+        }
+        const dados = await res.json();
+        usoCarregado = true;
+        usoColetaInicio = dados.coleta_inicio;
+        usoUltimoPeriodo = dados.periodo;
+        renderizarUsoPlataforma(dados);
+    } catch (err) {
+        console.error('Falha ao carregar uso da plataforma:', err);
+        aviso.textContent = `Não foi possível carregar os dados do GA4: ${err.message}`;
+        aviso.hidden = false;
+    } finally {
+        carregando.hidden = true;
+    }
+}
+
+function renderizarUsoPlataforma(dados) {
+    mostrarStatusSyncUso(dados);
+    renderizarKpisUso(dados.resumo, dados.comparacao);
+    renderizarSerieUso(dados.serie || []);
+    renderizarDispositivosUso(dados.dispositivos || []);
+    renderizarNovosRecorrentesUso(dados.novos_recorrentes_semana || []);
+    renderizarHeatmapUso(dados.horarios_pico || []);
+    renderizarTelasUso(dados.telas || []);
+    renderizarEventosUso(dados.eventos || []);
+}
+
+// Status da sincronização + aviso quando a tag parou de mandar dado: sem
+// isso, uma aba vazia parece "ninguém usou" quando na verdade é coleta parada.
+function mostrarStatusSyncUso(dados) {
+    const syncEl = document.getElementById('uso-sync');
+    const aviso = document.getElementById('uso-aviso');
+    const sync = dados.sincronizacao;
+    const fuso = { timeZone: 'America/Sao_Paulo' };
+    const partesAviso = [];
+
+    if (!sync) {
+        syncEl.textContent = 'GA4 ainda não sincronizado';
+    } else {
+        const quando = new Date(sync.finalizado_em || sync.iniciado_em);
+        const txt = `${quando.toLocaleDateString('pt-BR', { ...fuso, day: '2-digit', month: '2-digit' })} às ${quando.toLocaleTimeString('pt-BR', { ...fuso, hour: '2-digit', minute: '2-digit' })}`;
+        syncEl.textContent = `Última sincronização com o GA4: ${txt}${sync.status === 'sucesso' ? '' : ` (${sync.status})`}`;
+        if (sync.status === 'erro') {
+            partesAviso.push(`A última sincronização com o GA4 falhou${sync.erro ? `: ${sync.erro}` : ' — um administrador consegue ver o motivo'}. Os números abaixo são da última vez que deu certo.`);
+        }
+    }
+
+    const ultimo = dados.ultimo_dia_com_dados;
+    if (!ultimo) {
+        partesAviso.push('O GA4 ainda não registrou nenhum acesso ao site.');
+    } else {
+        const dias = Math.floor((new Date(`${isoLocal(new Date())}T12:00:00`) - new Date(`${ultimo}T12:00:00`)) / 86400000);
+        if (dias > 2) {
+            partesAviso.push(`O GA4 não registra nenhum acesso desde ${rotuloData(ultimo)} (${dias} dias). Os estudantes continuam acessando pela Ludos, então provavelmente a tag do GA4 no site parou de coletar — os números desta aba ficam vazios até ela voltar.`);
+        }
+    }
+    if (partesAviso.length) {
+        aviso.textContent = partesAviso.join(' ');
+        aviso.hidden = false;
+    }
+}
+
+function textoComparacao(atual, anterior) {
+    if (anterior === undefined || anterior === null) return '';
+    if (!anterior) return atual ? 'antes: 0' : 'igual ao período anterior';
+    const v = Math.round(100 * (atual - anterior) / anterior);
+    return `${v >= 0 ? '+' : ''}${v}% vs. período anterior`;
+}
+
+function renderizarKpisUso(resumo, comparacao) {
+    const fmtDec = (n) => (n || 0).toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+    const kpis = [
+        ['usuarios', 'usuarios_dia', fmtInt],
+        ['media', 'media_usuarios_por_dia', fmtDec],
+        ['novos', 'novos_usuarios', fmtInt],
+        ['sessoes', 'sessoes', fmtInt],
+        ['visualizacoes', 'visualizacoes', fmtInt],
+        ['tempo', 'tempo_engajado_medio_sessao_min', (n) => `${fmtDec(n)} min`],
+    ];
+    kpis.forEach(([id, campo, fmt]) => {
+        setKpi(`kpi-uso-${id}`, fmt(resumo[campo]));
+        setKpi(`kpi-uso-${id}-var`, comparacao ? textoComparacao(resumo[campo], comparacao[campo]) : 'sem período anterior com coleta');
+    });
+}
+
+function renderizarSerieUso(serie) {
+    const temDado = serie.some(s => s.usuarios_dia > 0 || s.sessoes > 0);
+    alternarEstadoVazio('cUsoSerie', temDado);
+    if (chartUsoSerie) { chartUsoSerie.destroy(); chartUsoSerie = null; }
+    if (!temDado) return;
+
+    const agrupamento = document.getElementById('uso-agrupamento').value;
+    const rotulo = (s) => agrupamento === 'mes'
+        ? new Date(`${s.inicio}T12:00:00`).toLocaleDateString('pt-BR', { month: 'short', year: '2-digit' })
+        : (agrupamento === 'semana' ? `Sem. ${rotuloData(s.inicio)}` : rotuloData(s.inicio));
+    const parcial = (i) => serie[i].parcial;
+    const linha = (label, campo, cor) => ({
+        label, data: serie.map(s => s[campo]), borderColor: cor, backgroundColor: cor,
+        borderWidth: 2, tension: 0, pointRadius: serie.length > 45 ? 0 : 3, pointHoverRadius: 6,
+        pointBackgroundColor: serie.map((_, i) => parcial(i) ? '#FFFFFF' : cor), pointBorderColor: cor,
+        segment: { borderDash: ctx => parcial(ctx.p1DataIndex) ? [5, 4] : undefined },
+    });
+
+    chartUsoSerie = new Chart(document.getElementById('cUsoSerie'), {
+        type: 'line',
+        data: {
+            labels: serie.map(rotulo),
+            datasets: [linha('Usuários-dia', 'usuarios_dia', TEAL), linha('Sessões', 'sessoes', ORANGE)],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+                legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8 } },
+                tooltip: {
+                    callbacks: {
+                        title: items => `${items[0].label}${serie[items[0].dataIndex].parcial ? ' (em andamento)' : ''}`,
+                        afterBody: items => {
+                            const s = serie[items[0].dataIndex];
+                            return [`Novos usuários: ${fmtInt(s.novos_usuarios)}`, `Páginas vistas: ${fmtInt(s.visualizacoes)}`];
+                        },
+                    },
+                },
+            },
+            scales: {
+                x: { grid: { display: false }, offset: true },
+                y: { grid: { color: '#E4E6F0' }, beginAtZero: true, ticks: { precision: 0 } },
+            },
+        },
+    });
+}
+
+function renderizarDispositivosUso(dispositivos) {
+    alternarEstadoVazio('cUsoDispositivos', dispositivos.length > 0);
+    if (chartUsoDispositivos) { chartUsoDispositivos.destroy(); chartUsoDispositivos = null; }
+    if (!dispositivos.length) return;
+    chartUsoDispositivos = new Chart(document.getElementById('cUsoDispositivos'), {
+        type: 'doughnut',
+        data: {
+            labels: dispositivos.map(d => NOMES_DISPOSITIVO[d.dispositivo] || d.dispositivo),
+            datasets: [{ data: dispositivos.map(d => d.sessoes), backgroundColor: [TEAL, ORANGE, PURPLE, PINK], borderWidth: 0 }],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            cutout: '62%',
+            plugins: {
+                legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8 } },
+                tooltip: {
+                    callbacks: {
+                        label: item => {
+                            const d = dispositivos[item.dataIndex];
+                            return `${fmtInt(d.sessoes)} sessões (${fmtPct(d.percentual_sessoes)}) · ${d.tempo_engajado_medio_sessao_min} min/sessão`;
+                        },
+                    },
+                },
+            },
+        },
+    });
+}
+
+function renderizarNovosRecorrentesUso(semanas) {
+    const temDado = semanas.some(s => s.novos > 0 || s.recorrentes > 0);
+    alternarEstadoVazio('cUsoNovosRecorrentes', temDado);
+    if (chartUsoNovosRecorrentes) { chartUsoNovosRecorrentes.destroy(); chartUsoNovosRecorrentes = null; }
+    if (!temDado) return;
+    chartUsoNovosRecorrentes = new Chart(document.getElementById('cUsoNovosRecorrentes'), {
+        type: 'bar',
+        data: {
+            labels: semanas.map(s => `Sem. ${rotuloData(s.semana_inicio)}`),
+            datasets: [
+                { label: 'Novos', data: semanas.map(s => s.novos), backgroundColor: ORANGE, borderRadius: 6, maxBarThickness: 42 },
+                { label: 'Recorrentes', data: semanas.map(s => s.recorrentes), backgroundColor: NAVY, borderRadius: 6, maxBarThickness: 42 },
+            ],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8 } } },
+            scales: {
+                x: { stacked: true, grid: { display: false } },
+                y: { stacked: true, grid: { color: '#E4E6F0' }, beginAtZero: true, ticks: { precision: 0 } },
+            },
+        },
+    });
+}
+
+function renderizarHeatmapUso(celulas) {
+    const tabela = document.getElementById('uso-heatmap');
+    const maximo = Math.max(0, ...celulas.map(c => c.sessoes));
+    document.getElementById('uso-heatmap-wrap').hidden = maximo === 0;
+    document.getElementById('empty-uso-heatmap').hidden = maximo > 0;
+    if (!maximo) { tabela.innerHTML = ''; return; }
+
+    const grade = {};
+    celulas.forEach(c => { grade[`${c.dia_semana_idx}-${c.hora}`] = c; });
+    let html = '<thead><tr><th></th>' + Array.from({ length: 24 }, (_, h) => `<th>${h}h</th>`).join('') + '</tr></thead><tbody>';
+    DIAS_CURTOS.forEach((dia, d) => {
+        html += `<tr><th>${dia}</th>`;
+        for (let h = 0; h < 24; h++) {
+            const c = grade[`${d}-${h}`] || { sessoes: 0, usuarios: 0 };
+            const intensidade = c.sessoes / maximo;
+            const fundo = c.sessoes ? `rgba(0, 180, 170, ${0.15 + 0.85 * intensidade})` : 'var(--surface-2)';
+            const cor = intensidade > 0.55 ? '#fff' : 'var(--ink)';
+            html += `<td style="background:${fundo};color:${cor}" title="${dia} ${h}h: ${fmtInt(c.sessoes)} sessões, ${fmtInt(c.usuarios)} usuários-dia">${c.sessoes || ''}</td>`;
+        }
+        html += '</tr>';
+    });
+    tabela.innerHTML = html + '</tbody>';
+}
+
+function preencherTabela(idTabela, linhasHtml, colunas, textoVazio) {
+    const tbody = document.querySelector(`#${idTabela} tbody`);
+    tbody.innerHTML = linhasHtml.length
+        ? linhasHtml.join('')
+        : `<tr><td colspan="${colunas}" class="empty-state">${textoVazio}</td></tr>`;
+}
+
+function renderizarTelasUso(telas) {
+    preencherTabela('tabela-uso-telas', telas.map(t => `
+        <tr>
+            <td>${escapeHtml(t.tela)}</td>
+            <td class="num">${fmtInt(t.visualizacoes)}</td>
+            <td class="num">${fmtInt(t.usuarios)}</td>
+            <td class="num">${t.tempo_total_min.toLocaleString('pt-BR')} min</td>
+            <td class="num">${t.tempo_medio_por_visualizacao_seg.toLocaleString('pt-BR')} s</td>
+        </tr>`), 5, 'Nenhuma tela visualizada nesse período.');
+}
+
+function renderizarEventosUso(eventos) {
+    preencherTabela('tabela-uso-eventos', eventos.map(e => `
+        <tr>
+            <td><code>${escapeHtml(e.evento)}</code></td>
+            <td>${escapeHtml(DESCRICAO_EVENTOS[e.evento] || '—')}</td>
+            <td class="num">${fmtInt(e.eventos)}</td>
+            <td class="num">${fmtInt(e.usuarios_dia)}</td>
+        </tr>`), 4, 'Nenhum evento registrado nesse período.');
+}
+
 // --- Abas ---
 function ativarAba(nomePagina) {
     document.querySelectorAll('.aba-btn').forEach(b => {
@@ -911,6 +1222,7 @@ function ativarAba(nomePagina) {
     document.querySelectorAll('.pagina').forEach(p => p.classList.remove('ativa'));
     const alvo = document.getElementById('pg-' + nomePagina);
     if (alvo) alvo.classList.add('ativa');
+    if (nomePagina === 'uso' && !usoCarregado) carregarUsoPlataforma();
 }
 
 // Preenche o cabeçalho com quem está logado e liga o botão de sair.
@@ -1039,6 +1351,21 @@ document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('.aba-btn').forEach(btn => {
         btn.addEventListener('click', () => ativarAba(btn.dataset.pagina));
     });
+
+    const usoPeriodo = document.getElementById('uso-periodo');
+    usoPeriodo.addEventListener('change', () => {
+        const custom = usoPeriodo.value === 'custom';
+        document.getElementById('uso-datas').hidden = !custom;
+        if (custom) {
+            // Começa as datas no período que estava na tela, pra não abrir vazio.
+            const atual = usoUltimoPeriodo || {};
+            document.getElementById('uso-inicio').value = atual.inicio || '';
+            document.getElementById('uso-fim').value = atual.fim || isoLocal(new Date());
+        }
+        carregarUsoPlataforma();
+    });
+    ['uso-inicio', 'uso-fim'].forEach(id => document.getElementById(id).addEventListener('change', carregarUsoPlataforma));
+    document.getElementById('uso-agrupamento').addEventListener('change', carregarUsoPlataforma);
 
     document.querySelector('#tabela-turmas tbody').addEventListener('click', (e) => {
         const btn = e.target.closest('.btn-ver-alunos');

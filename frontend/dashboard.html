@@ -198,6 +198,24 @@
         .mapa-legenda span { display: inline-flex; align-items: center; gap: 6px; }
         .legend-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
 
+        /* ---------- Aba Uso da Plataforma (GA4) ---------- */
+        .uso-controles { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 16px 0; }
+        .uso-controles label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+        .uso-controles select, .uso-controles input[type="date"] {
+            font-family: var(--font); font-size: 13px; color: var(--ink); background: var(--surface);
+            border: 1.5px solid var(--border); border-radius: var(--radius-pill); padding: 7px 12px;
+        }
+        .uso-controles select:focus-visible, .uso-controles input:focus-visible { outline: none; border-color: var(--teal); }
+        .uso-controles .uso-datas { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+        .uso-controles .uso-datas[hidden] { display: none; }
+        .uso-sync { font-size: 12px; color: var(--muted); font-weight: 500; margin-left: auto; }
+        .kpi-comparacao { font-size: 11px; font-weight: 600; color: var(--muted); }
+        .heatmap { font-size: 11px; }
+        .heatmap th, .heatmap td { padding: 0; text-align: center; border-bottom: none; }
+        .heatmap thead th { padding: 6px 2px; font-size: 10px; letter-spacing: 0; text-transform: none; }
+        .heatmap tbody th { text-align: left; padding: 0 10px 0 4px; font-weight: 600; color: var(--muted); white-space: nowrap; background: none; }
+        .heatmap td { min-width: 24px; height: 26px; border: 2px solid var(--surface); border-radius: 6px; font-variant-numeric: tabular-nums; }
+
         /* ---------- Tabelas ---------- */
         .table-wrap { overflow-x: auto; border-radius: var(--radius-md); border: 1px solid var(--border); }
         table { font-size: 13.5px; }
@@ -331,6 +349,7 @@
         <button class="aba-btn" data-pagina="turmas" role="tab" aria-selected="false" data-rotulo-cvp="2 · Turmas">2 · Escolas e Turmas</button>
         <button class="aba-btn" data-pagina="alertas" role="tab" aria-selected="false">3 · Sistema de Alertas</button>
         <button class="aba-btn" data-pagina="metodologia" role="tab" aria-selected="false">4 · Metodologia</button>
+        <button class="aba-btn" data-pagina="uso" role="tab" aria-selected="false">5 · Uso da Plataforma</button>
     </nav>
 </header>
 
@@ -613,6 +632,179 @@
                     <div class="formula-desc">A Ludos só cadastra turma, não escola — o agrupamento por escola real é mantido manualmente.</div>
                 </div>
             </div>
+        </div>
+    </section>
+
+    <!-- ==================== ABA 5 · USO DA PLATAFORMA (GA4) ==================== -->
+    <section class="pagina" id="pg-uso">
+        <div class="caixa caixa-nota">Dados do <strong>Google Analytics 4</strong> do site saldo.ludos.pro — valem para a plataforma toda e <strong>não mudam com o filtro de trilha</strong> lá em cima. O GA4 não identifica o estudante: aqui só existem números agregados. Dado por estudante (último acesso, progresso, conclusão) está nas abas 1 a 3, que vêm da Ludos.</div>
+        <div class="caixa caixa-atencao" id="uso-aviso" hidden></div>
+
+        <div class="uso-controles">
+            <label for="uso-periodo">Período</label>
+            <select id="uso-periodo">
+                <option value="7">Últimos 7 dias</option>
+                <option value="30" selected>Últimos 30 dias</option>
+                <option value="90">Últimos 90 dias</option>
+                <option value="tudo">Desde o início da coleta</option>
+                <option value="custom">Escolher datas…</option>
+            </select>
+            <span class="uso-datas" id="uso-datas" hidden>
+                <input type="date" id="uso-inicio" aria-label="Data inicial">
+                <span>até</span>
+                <input type="date" id="uso-fim" aria-label="Data final">
+            </span>
+            <span class="uso-sync" id="uso-sync"></span>
+        </div>
+
+        <div class="carregando" id="uso-carregando" hidden>Carregando dados do GA4…</div>
+
+        <div class="kpi-grid">
+            <div class="kpi">
+                <div class="kpi-rotulo"><abbr title="Soma dos usuários ativos de cada dia — quem acessou em 3 dias conta 3 vezes">Usuários-dia</abbr></div>
+                <div class="kpi-valor num" id="kpi-uso-usuarios">--</div>
+                <span class="kpi-comparacao" id="kpi-uso-usuarios-var"></span>
+            </div>
+            <div class="kpi">
+                <div class="kpi-rotulo"><abbr title="Usuários-dia ÷ dias do período (com ou sem acesso)">Média por dia</abbr></div>
+                <div class="kpi-valor num" id="kpi-uso-media">--</div>
+                <span class="kpi-comparacao" id="kpi-uso-media-var"></span>
+            </div>
+            <div class="kpi">
+                <div class="kpi-rotulo"><abbr title="Pessoas que acessaram pela primeira vez no período">Novos usuários</abbr></div>
+                <div class="kpi-valor num" id="kpi-uso-novos">--</div>
+                <span class="kpi-comparacao" id="kpi-uso-novos-var"></span>
+            </div>
+            <div class="kpi">
+                <div class="kpi-rotulo"><abbr title="Cada visita contínua ao site; termina após 30 min parado">Sessões</abbr></div>
+                <div class="kpi-valor num" id="kpi-uso-sessoes">--</div>
+                <span class="kpi-comparacao" id="kpi-uso-sessoes-var"></span>
+            </div>
+            <div class="kpi">
+                <div class="kpi-rotulo">Páginas vistas</div>
+                <div class="kpi-valor num" id="kpi-uso-visualizacoes">--</div>
+                <span class="kpi-comparacao" id="kpi-uso-visualizacoes-var"></span>
+            </div>
+            <div class="kpi">
+                <div class="kpi-rotulo"><abbr title="Tempo com a tela aberta e em primeiro plano ÷ sessões">Tempo por sessão</abbr></div>
+                <div class="kpi-valor num" id="kpi-uso-tempo">--</div>
+                <span class="kpi-comparacao" id="kpi-uso-tempo-var"></span>
+            </div>
+        </div>
+
+        <div class="secao">
+            <div class="secao-cabecalho">
+                <h3 class="secao-titulo" style="--accent: var(--teal)">Histórico de Uso</h3>
+                <span class="uso-controles" style="margin:0">
+                    <label for="uso-agrupamento">Ver por</label>
+                    <select id="uso-agrupamento">
+                        <option value="dia" selected>Dia</option>
+                        <option value="semana">Semana</option>
+                        <option value="mes">Mês</option>
+                    </select>
+                    <button class="btn-grafico-pdf" data-canvas="cUsoSerie" data-titulo="Histórico de Uso da Plataforma">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 19h16"/></svg>
+                        PDF
+                    </button>
+                </span>
+            </div>
+            <p class="secao-calc">Usuários-dia e sessões em cada dia, semana (segunda a domingo) ou mês. Começa no primeiro dia de coleta da tag; o período em andamento aparece tracejado.</p>
+            <canvas id="cUsoSerie"></canvas>
+            <div class="empty-state chart-empty" id="empty-cUsoSerie" hidden>Nenhum acesso registrado pelo GA4 nesse período.</div>
+        </div>
+
+        <div class="graficos-grid">
+            <div class="secao">
+                <div class="secao-cabecalho">
+                    <h3 class="secao-titulo" style="--accent: var(--purple)">Computador × Celular</h3>
+                </div>
+                <p class="secao-calc">Fatia das sessões por tipo de aparelho.</p>
+                <canvas id="cUsoDispositivos"></canvas>
+                <div class="empty-state chart-empty" id="empty-cUsoDispositivos" hidden>Sem sessões nesse período.</div>
+            </div>
+            <div class="secao">
+                <div class="secao-cabecalho">
+                    <h3 class="secao-titulo" style="--accent: var(--orange)">Novos × Recorrentes por Semana</h3>
+                </div>
+                <p class="secao-calc">Usuários-dia de quem acessou pela primeira vez × de quem já tinha acessado antes.</p>
+                <canvas id="cUsoNovosRecorrentes"></canvas>
+                <div class="empty-state chart-empty" id="empty-cUsoNovosRecorrentes" hidden>Sem acessos nesse período.</div>
+            </div>
+        </div>
+
+        <div class="secao">
+            <div class="secao-cabecalho">
+                <h3 class="secao-titulo" style="--accent: var(--pink)">Horários de Pico</h3>
+            </div>
+            <p class="secao-calc">Sessões por dia da semana e hora (horário de Brasília), somadas no período. Quanto mais escuro, mais sessões.</p>
+            <div class="table-wrap" id="uso-heatmap-wrap"><table class="heatmap" id="uso-heatmap"></table></div>
+            <div class="empty-state chart-empty" id="empty-uso-heatmap" hidden>Sem sessões nesse período.</div>
+        </div>
+
+        <div class="secao">
+            <div class="secao-cabecalho">
+                <h3 class="secao-titulo" style="--accent: var(--navy)">Telas Mais Usadas</h3>
+            </div>
+            <p class="secao-calc">Tempo = tempo com a tela aberta e em primeiro plano.</p>
+            <div class="table-wrap">
+                <table id="tabela-uso-telas">
+                    <thead><tr><th>Tela</th><th class="num">Visualizações</th><th class="num">Usuários-dia</th><th class="num">Tempo total</th><th class="num">Tempo médio / visualização</th></tr></thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="secao">
+            <div class="secao-cabecalho">
+                <h3 class="secao-titulo" style="--accent: var(--green)">Eventos Registrados</h3>
+            </div>
+            <p class="secao-calc">Tudo o que a tag do GA4 registrou no site, por tipo de evento.</p>
+            <div class="table-wrap">
+                <table id="tabela-uso-eventos">
+                    <thead><tr><th>Evento</th><th>O que é</th><th class="num">Quantidade</th><th class="num">Usuários-dia</th></tr></thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+            <div class="caixa caixa-nota">São eventos de navegação, não de aprendizado: o GA4 não sabe se uma atividade ou trilha foi concluída. Atividades, desempenho e conclusões vêm da Ludos (abas 1 a 3).</div>
+        </div>
+
+        <div class="secao">
+            <div class="secao-cabecalho">
+                <h3 class="secao-titulo" style="--accent: var(--teal)">Como cada número desta aba é calculado</h3>
+            </div>
+            <div class="formula-grid">
+                <div class="formula-card">
+                    <div class="formula-nome">Usuários-dia</div>
+                    <div class="formula-expr">Σ usuários ativos de cada dia</div>
+                    <div class="formula-desc">Fonte: GA4 (activeUsers por dia). Quem acessou em 3 dias diferentes conta 3 vezes — o GA4 não permite somar dias para ter pessoas únicas.</div>
+                </div>
+                <div class="formula-card">
+                    <div class="formula-nome">Média por dia</div>
+                    <div class="formula-expr">usuários-dia ÷ dias do período</div>
+                    <div class="formula-desc">Conta todos os dias do período, inclusive os sem acesso — mas nunca dias antes do início da coleta.</div>
+                </div>
+                <div class="formula-card">
+                    <div class="formula-nome">Novos usuários</div>
+                    <div class="formula-expr">Σ primeiros acessos</div>
+                    <div class="formula-desc">Fonte: GA4 (newUsers). Pessoa que acessou pela primeira vez naquele navegador/aparelho — trocar de aparelho conta como novo.</div>
+                </div>
+                <div class="formula-card">
+                    <div class="formula-nome">Sessões</div>
+                    <div class="formula-expr">Σ visitas</div>
+                    <div class="formula-desc">Fonte: GA4 (sessions). Uma visita contínua; fica 30 minutos parado e a próxima ação abre outra sessão.</div>
+                </div>
+                <div class="formula-card">
+                    <div class="formula-nome">Tempo por sessão</div>
+                    <div class="formula-expr">tempo engajado ÷ sessões</div>
+                    <div class="formula-desc">Só o tempo com a página aberta e em primeiro plano — por isso é menor que a "duração da sessão" do painel do GA4.</div>
+                </div>
+                <div class="formula-card">
+                    <div class="formula-nome">Comparação</div>
+                    <div class="formula-expr">período × período anterior de mesmo tamanho</div>
+                    <div class="formula-desc">Ex.: últimos 30 dias × os 30 dias antes deles. Só aparece quando o período anterior inteiro já tem coleta.</div>
+                </div>
+            </div>
+            <div class="caixa caixa-atencao"><strong>Limites do GA4:</strong> só mede o site (o app de celular não passa pela tag); não identifica o estudante, então não existe lista de usuários nem conclusão de curso aqui; e o histórico começa no dia em que a tag foi instalada — não existe dado de antes.</div>
         </div>
     </section>
 

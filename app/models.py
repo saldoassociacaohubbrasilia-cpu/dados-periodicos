@@ -209,10 +209,13 @@ class Ga4MetricaDiaria(Base):
               'dispositivo'       -> dimensao = desktop | mobile | tablet
               'tela'              -> dimensao = nome da tela ("Cursos - Saldo+")
               'novos_recorrentes' -> dimensao = new | returning
+              'total'             -> dimensao = "total" (o site inteiro no dia)
+              'evento'            -> dimensao = nome do evento ("page_view")
 
     usuarios_ativos é por dia: somar vários dias conta a mesma pessoa
     uma vez por dia em que ela acessou (usuários-dia), não pessoas únicas.
-    Sessões, visualizações e tempo de engajamento podem ser somados.
+    novos_usuarios (primeiro acesso no dia), sessões, visualizações,
+    eventos e tempo de engajamento podem ser somados.
     """
     __tablename__ = "ga4_metrica_diaria"
     __table_args__ = (UniqueConstraint("data", "recorte", "dimensao", name="uq_ga4_metrica_diaria"),)
@@ -224,6 +227,8 @@ class Ga4MetricaDiaria(Base):
     usuarios_ativos: Mapped[int] = mapped_column(Integer, default=0)
     sessoes: Mapped[int] = mapped_column(Integer, default=0)
     visualizacoes: Mapped[int] = mapped_column(Integer, default=0)
+    novos_usuarios: Mapped[int] = mapped_column(Integer, default=0)
+    eventos: Mapped[int] = mapped_column(Integer, default=0)
     tempo_engajamento_seg: Mapped[float] = mapped_column(Float, default=0.0)
     atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

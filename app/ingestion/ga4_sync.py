@@ -21,11 +21,18 @@ ENDPOINT_LABEL = "ga4"
 
 def _inicio_da_janela(db: Session, hoje: dt.date) -> dt.date:
     """Primeiro sync: desde ga4_data_inicio. Depois: só os últimos
-    ga4_dias_reprocessar dias antes do último dia já gravado."""
-    ultimo = db.execute(select(func.max(Ga4MetricaDiaria.data))).scalar()
+    ga4_dias_reprocessar dias antes do último dia já gravado.
+
+    Conta por recorte: um recorte novo (sem nenhuma linha ainda, ex:
+    acabou de entrar em RECORTES) puxa a janela de volta pro
+    ga4_data_inicio, senão ele só teria os últimos dias."""
+    ultimo_por_recorte = dict(db.execute(
+        select(Ga4MetricaDiaria.recorte, func.max(Ga4MetricaDiaria.data)).group_by(Ga4MetricaDiaria.recorte)
+    ).all())
     inicio_tag = dt.date.fromisoformat(settings.ga4_data_inicio)
-    if ultimo is None:
+    if any(recorte not in ultimo_por_recorte for recorte in RECORTES):
         return inicio_tag
+    ultimo = min(ultimo_por_recorte[recorte] for recorte in RECORTES)
     return max(inicio_tag, min(ultimo, hoje) - dt.timedelta(days=settings.ga4_dias_reprocessar))
 
 
