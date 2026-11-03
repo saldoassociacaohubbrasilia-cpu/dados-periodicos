@@ -145,16 +145,27 @@ def _buscar_relatorio_geral(db: Session, trilha: str, instituicao: str) -> dict:
     categorias = carregar_categorias_por_grupo(db)
     if inst_filtro != "todas":
         turmas = [t for t in turmas if get_institution(t.name, categorias) == inst_filtro]
-    # Curso sem escola (CVP 46, ONGs): só os grupos daquele curso — senão o
-    # relatório de ONGs listaria também o grupo do CVP 46, e vice-versa.
-    if not curso_usa_escola(trilha):
-        grupos_curso = _build_trilha_groups(_latest_payload(db, "/report/courses") or []).get(trilha, set())
+    # Só os grupos vinculados ao curso na Ludos (/report/courses), igual ao
+    # dashboard (_process_trilha). Sem isso entravam as turmas do semestre
+    # passado, que continuam no banco mas foram desvinculadas do curso — e
+    # no CVP/ONGs o relatório de um curso listaria os grupos do outro.
+    # Curso ainda não sincronizado em /report/courses (None) = sem filtro.
+    grupos_curso = _build_trilha_groups(_latest_payload(db, "/report/courses") or []).get(trilha)
+    if grupos_curso is not None:
         turmas = [t for t in turmas if t.name.strip().lower() in grupos_curso]
     turmas.sort(key=lambda t: (get_school_display_name(t.name), t.name))
 
+    # Mesmo filtro de aluno do resto do dashboard: nunca Bloqueado (aluno
+    # de semestre encerrado), nunca staff/gestor.
     turma_ids = [t.id for t in turmas]
     alunos = (
-        db.execute(select(Student).where(Student.turma_id.in_(turma_ids))).scalars().all()
+        db.execute(
+            select(Student).where(
+                Student.turma_id.in_(turma_ids),
+                Student.account_status.is_distinct_from("BLOCKED"),
+                Student.is_staff.is_(False),
+            )
+        ).scalars().all()
         if turma_ids else []
     )
 
@@ -171,6 +182,8 @@ def _buscar_relatorio_geral(db: Session, trilha: str, instituicao: str) -> dict:
     alunos_por_turma: dict[int, list[Student]] = {}
     for aluno in alunos:
         alunos_por_turma.setdefault(aluno.turma_id, []).append(aluno)
+    # Turma que ficou sem nenhum aluno ativo não entra (nem como linha zerada).
+    turmas = [t for t in turmas if t.id in alunos_por_turma]
 
     linhas_geral = []
     resumo_por_escola: dict[str, dict] = {}
