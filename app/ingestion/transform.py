@@ -9,7 +9,7 @@ from app.config import settings
 from app.models import RawLudosSnapshot, Student, School, Turma, StudentProgress, MetricSnapshot
 from app.institutions import (
     CURSOS, curso_usa_escola, get_institution, get_school_display_name,
-    is_conta_teste, is_excluded_group, montar_categorias_por_grupo,
+    is_conta_equipe, is_excluded_group, montar_categorias_por_grupo,
 )
 
 logger = logging.getLogger("transform")
@@ -64,6 +64,17 @@ def _latest_payload(db: Session, endpoint: str):
         .limit(1)
     ).scalar_one_or_none()
     return row.payload if row else None
+
+
+def ids_existentes_na_ludos(db: Session) -> set[str] | None:
+    """playerIds do último /report/players: quem ainda existe na Ludos.
+    Conta excluída na Ludos continua na tabela student (o sync não apaga
+    ninguém), então os relatórios usam isto pra não listá-la. None quando
+    ainda não há nenhum /report/players sincronizado (aí não filtra)."""
+    players = _latest_payload(db, "/report/players")
+    if not players:
+        return None
+    return {str(_field(p, "playerId", "id", "player_id", default="")) for p in players} - {""}
 
 
 def _field(record: dict, *candidates, default=None):
@@ -213,12 +224,13 @@ def _upsert_students(
         ]
         eh_cvp = any(get_institution(g["group_name"], categorias) == "cvp" for g in grupos)
         # Quem é "equipe" (fica fora de todos os números):
-        #   - conta de teste da equipe (CONTAS_TESTE), em qualquer categoria;
+        #   - conta de teste ou da equipe (CONTAS_TESTE / CONTAS_EQUIPE), em
+        #     qualquer categoria;
         #   - SEEDF: sem managerId nem managerLogin -> não tem professor
         #     responsável acima -> é professor/gestor/staff, não aluno.
         # No CVP não existe professor responsável: não ter gestor é o normal
         # e não diz nada — usuário de grupo do CVP conta como usuário.
-        if is_conta_teste(login):
+        if is_conta_equipe(login):
             student.is_staff = True
         elif eh_cvp:
             student.is_staff = False

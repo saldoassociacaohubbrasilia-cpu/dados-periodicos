@@ -9,11 +9,11 @@ from app.models import MetricSnapshot, Student, School, Turma, StudentProgress
 from app.schemas import OverviewOut, TrailShareOut
 from app.institutions import (
     normalize_institution, get_institution, SCHOOL_COORDINATES,
-    get_school_display_name, is_excluded_group, curso_usa_escola,
+    get_school_display_name, is_excluded_group, curso_usa_escola, is_conta_equipe,
 )
 from app.ingestion.transform import (
     calcular_alerta_aluno, carregar_categorias_por_grupo, DIAS_LIMITE_INATIVIDADE,
-    _latest_payload,
+    _latest_payload, ids_existentes_na_ludos,
 )
 from app.auth import get_current_user, require_role
 
@@ -402,11 +402,18 @@ def get_usuarios_ativos_semana(instituicao: str = "todas", db: Session = Depends
     # Mesmo filtro de "aluno de verdade" do resto do dashboard: nunca
     # Bloqueado, nunca staff/gestor — e nunca um grupo de teste/piloto
     # (Trilha Pocket, Equipe Gestão) que ainda não é da Secretaria/CVP.
-    rows = db.execute(
-        select(Student.last_access, Turma.name)
-        .outerjoin(Turma, Turma.id == Student.turma_id)
-        .where(Student.account_status != "BLOCKED", Student.is_staff.is_(False))
-    ).all()
+    # Também fora: conta da equipe/teste e conta que não existe mais na
+    # Ludos (excluída lá, mas ainda guardada na tabela student).
+    existentes = ids_existentes_na_ludos(db)
+    rows = [
+        (last_access, turma_nome)
+        for last_access, turma_nome, external_id, login in db.execute(
+            select(Student.last_access, Turma.name, Student.external_id, Student.login)
+            .outerjoin(Turma, Turma.id == Student.turma_id)
+            .where(Student.account_status != "BLOCKED", Student.is_staff.is_(False))
+        ).all()
+        if not is_conta_equipe(login) and (existentes is None or external_id in existentes)
+    ]
 
     ativos_semana_atual = 0
     ativos_semana_anterior = 0

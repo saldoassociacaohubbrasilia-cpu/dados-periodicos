@@ -11,9 +11,11 @@ from app.database import get_db
 from app.models import Turma, Student, StudentProgress
 from app.ingestion.transform import (
     _build_trilha_groups, _latest_payload, calcular_alerta_aluno, carregar_categorias_por_grupo, TRILHAS,
+    ids_existentes_na_ludos,
 )
 from app.institutions import (
-    curso_usa_escola, get_school_display_name, get_institution, is_excluded_group, normalize_institution,
+    curso_usa_escola, get_school_display_name, get_institution, is_conta_equipe, is_excluded_group,
+    normalize_institution,
 )
 from app.auth import get_current_user
 
@@ -58,12 +60,26 @@ def _normalizar_0_100(valores: list[float]) -> list[float]:
     return [(v - minimo) / (maximo - minimo) * 100 for v in valores]
 
 
+def _so_estudantes(db: Session, alunos: list[Student]) -> list[Student]:
+    """Tira da lista quem não é estudante de fato: conta da equipe/teste
+    (is_staff ou CONTAS_TESTE/CONTAS_EQUIPE — checado também pelo login, pra
+    valer antes do próximo sync recalcular is_staff) e conta que não existe
+    mais na Ludos (excluída lá, mas ainda guardada na tabela student)."""
+    existentes = ids_existentes_na_ludos(db)
+    return [
+        a for a in alunos
+        if not a.is_staff
+        and not is_conta_equipe(a.login)
+        and (existentes is None or a.external_id in existentes)
+    ]
+
+
 def _buscar_relatorio_turma(db: Session, nome: str, trilha: str = TRILHA_PADRAO) -> dict:
     turma = db.execute(select(Turma).where(Turma.name == nome)).scalar_one_or_none()
     if turma is None:
         raise HTTPException(status_code=404, detail=f"Turma '{nome}' não encontrada.")
 
-    alunos = db.execute(select(Student).where(Student.turma_id == turma.id)).scalars().all()
+    alunos = _so_estudantes(db, db.execute(select(Student).where(Student.turma_id == turma.id)).scalars().all())
 
     # Uma única query pra todos os alunos da turma, em vez de um SELECT de
     # StudentProgress por aluno dentro do loop (N+1 queries). Antes era
@@ -168,6 +184,7 @@ def _buscar_relatorio_geral(db: Session, trilha: str, instituicao: str) -> dict:
         ).scalars().all()
         if turma_ids else []
     )
+    alunos = _so_estudantes(db, alunos)
 
     progresso_por_aluno: dict[int, StudentProgress] = {}
     if alunos:

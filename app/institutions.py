@@ -43,6 +43,22 @@ def is_conta_teste(login: str | None) -> bool:
     return bool(login) and str(login).strip().lower() in CONTAS_TESTE
 
 
+# Contas da equipe (coordenação/gestão) que estão dentro de um grupo de
+# estudantes. Na SEEDF a equipe já sai por não ter professor responsável;
+# no CVP ninguém tem professor responsável, então quem é da equipe precisa
+# estar listado aqui (login na Ludos, sem diferenciar maiúsculas).
+# "Diego.Covo@..." é o coordenador da turma CVP - 46 (entrou em 01/10/2026).
+CONTAS_EQUIPE: set[str] = {
+    "diego.covo@caixavidaeprevidencia.com.br",
+}
+
+
+def is_conta_equipe(login: str | None) -> bool:
+    """Conta de teste ou da equipe: fica fora de todos os números de estudante."""
+    nome = str(login or "").strip().lower()
+    return bool(nome) and (nome in CONTAS_TESTE or nome in CONTAS_EQUIPE)
+
+
 # Normalmente não precisa preencher: a categoria de cada grupo é deduzida
 # de /report/courses (ver montar_categorias_por_grupo). Use só pra forçar
 # um grupo específico: "GroupName exatamente como vem da Ludos" -> "cvp".
