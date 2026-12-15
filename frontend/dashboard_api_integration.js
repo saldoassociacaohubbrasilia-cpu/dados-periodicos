@@ -228,7 +228,16 @@ function inicializarMapa() {
 
 function focarRegiao(chave) {
     const regiao = REGIOES_MAPA[chave] || REGIOES_MAPA.brasil;
-    mapaGeografico.flyTo(regiao.center, regiao.zoom, { duration: 1.2 });
+    // O mapa fica escondido nos cursos sem escola (CVP/ONGs). Se a página
+    // abriu assim, ele tem tamanho 0x0 e o flyTo do Leaflet quebra
+    // ("Invalid LatLng: NaN"); nesse caso posiciona direto, sem animação.
+    mapaGeografico.invalidateSize({ animate: false });
+    const { x, y } = mapaGeografico.getSize();
+    if (x && y) {
+        mapaGeografico.flyTo(regiao.center, regiao.zoom, { duration: 1.2 });
+    } else {
+        mapaGeografico.setView(regiao.center, regiao.zoom, { animate: false });
+    }
 }
 
 function atualizarMapa(dadosEscolas, instituicaoId) {
@@ -815,7 +824,12 @@ async function carregarDashboard(instituicaoId, trilhaId) {
         setKpi('destaque-engajados', destaque.escola_mais_engajados || '—');
         setKpi('destaque-modulo', destaque.modulo_destaque || '—');
 
-        atualizarMapa(dados.escolas, instituicaoId);
+        // Isolado: erro no mapa não pode impedir o gráfico e a tabela abaixo.
+        try {
+            atualizarMapa(dados.escolas, instituicaoId);
+        } catch (err) {
+            console.error('Falha ao atualizar o mapa:', err);
+        }
         renderizarGraficos(dados.modulos);
         renderizarTabelaTurmas(dados.turmas);
 
