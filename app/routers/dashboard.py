@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends
-from sqlalchemy import select, func
+from sqlalchemy import select, func, or_
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -13,7 +13,7 @@ from app.institutions import (
 )
 from app.ingestion.transform import (
     calcular_alerta_aluno, carregar_categorias_por_grupo, DIAS_LIMITE_INATIVIDADE,
-    _latest_payload, ids_existentes_na_ludos,
+    _latest_payload, ids_existentes_na_ludos, ids_liberados_antes_do_encerramento,
 )
 from app.auth import get_current_user, require_role
 
@@ -405,12 +405,17 @@ def get_usuarios_ativos_semana(instituicao: str = "todas", db: Session = Depends
     # Também fora: conta da equipe/teste e conta que não existe mais na
     # Ludos (excluída lá, mas ainda guardada na tabela student).
     existentes = ids_existentes_na_ludos(db)
+    liberados = ids_liberados_antes_do_encerramento(db)
     rows = [
         (last_access, turma_nome)
         for last_access, turma_nome, external_id, login in db.execute(
             select(Student.last_access, Turma.name, Student.external_id, Student.login)
             .outerjoin(Turma, Turma.id == Student.turma_id)
-            .where(Student.account_status != "BLOCKED", Student.is_staff.is_(False))
+            .where(
+                # BLOCKED só conta se foi o bloqueio de fim de programa.
+                or_(Student.account_status != "BLOCKED", Student.external_id.in_(liberados)),
+                Student.is_staff.is_(False),
+            )
         ).all()
         if not is_conta_equipe(login) and (existentes is None or external_id in existentes)
     ]
@@ -497,12 +502,17 @@ def get_engajamento_semanal(instituicao: str = "todas", trilha: str = TRILHA_PAD
     """
     inst_filtro = normalize_institution(instituicao)
     categorias = carregar_categorias_por_grupo(db)
+    liberados = ids_liberados_antes_do_encerramento(db)
     alunos = {
         external_id: turma_nome
         for external_id, turma_nome in db.execute(
             select(Student.external_id, Turma.name)
             .outerjoin(Turma, Turma.id == Student.turma_id)
-            .where(Student.account_status != "BLOCKED", Student.is_staff.is_(False))
+            .where(
+                # BLOCKED só conta se foi o bloqueio de fim de programa.
+                or_(Student.account_status != "BLOCKED", Student.external_id.in_(liberados)),
+                Student.is_staff.is_(False),
+            )
         ).all()
         if not is_excluded_group(turma_nome)
         and (inst_filtro == "todas" or get_institution(turma_nome, categorias) == inst_filtro)

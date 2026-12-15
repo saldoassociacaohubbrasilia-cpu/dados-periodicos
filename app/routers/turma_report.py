@@ -4,14 +4,14 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import Turma, Student, StudentProgress
 from app.ingestion.transform import (
     _build_trilha_groups, _latest_payload, calcular_alerta_aluno, carregar_categorias_por_grupo, TRILHAS,
-    ids_existentes_na_ludos,
+    ids_existentes_na_ludos, ids_liberados_antes_do_encerramento,
 )
 from app.institutions import (
     curso_usa_escola, get_school_display_name, get_institution, is_conta_equipe, is_excluded_group,
@@ -172,13 +172,17 @@ def _buscar_relatorio_geral(db: Session, trilha: str, instituicao: str) -> dict:
     turmas.sort(key=lambda t: (get_school_display_name(t.name), t.name))
 
     # Mesmo filtro de aluno do resto do dashboard: nunca Bloqueado (aluno
-    # de semestre encerrado), nunca staff/gestor.
+    # de semestre encerrado; o bloqueio de fim de programa não conta como
+    # tal, ver BLOQUEIO_FIM_PROGRAMA), nunca staff/gestor.
     turma_ids = [t.id for t in turmas]
     alunos = (
         db.execute(
             select(Student).where(
                 Student.turma_id.in_(turma_ids),
-                Student.account_status.is_distinct_from("BLOCKED"),
+                or_(
+                    Student.account_status.is_distinct_from("BLOCKED"),
+                    Student.external_id.in_(ids_liberados_antes_do_encerramento(db)),
+                ),
                 Student.is_staff.is_(False),
             )
         ).scalars().all()

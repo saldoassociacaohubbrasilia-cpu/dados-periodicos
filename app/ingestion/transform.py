@@ -77,6 +77,45 @@ def ids_existentes_na_ludos(db: Session) -> set[str] | None:
     return {str(_field(p, "playerId", "id", "player_id", default="")) for p in players} - {""}
 
 
+# Em 30/11/2026, no fim do programa, os estudantes da SEEDF foram bloqueados
+# na Ludos (entre 17h e 18h UTC em lastStatusChange). Esse bloqueio só encerra
+# o acesso: eles continuam contando nos números do semestre 2026/2.
+# NOVO SEMESTRE: trocar para None, senão as contas de 2026/2 que ainda
+# estiverem em turma vinculada ao curso seguem contando mesmo bloqueadas.
+BLOQUEIO_FIM_PROGRAMA: dt.datetime | None = dt.datetime(2026, 11, 30, 17, 0, tzinfo=dt.timezone.utc)
+
+
+def ids_liberados_antes_do_encerramento(db: Session) -> set[str]:
+    """playerIds que não estavam BLOCKED no último /report/players anterior
+    ao bloqueio de fim de programa: o BLOCKED deles é ignorado nas contagens.
+    Quem já estava bloqueado antes, ou foi criado depois, segue a regra normal.
+    Vazio se não houver snapshot daquela época (todo BLOCKED fica de fora)."""
+    if BLOQUEIO_FIM_PROGRAMA is None:
+        return set()
+    players = db.execute(
+        select(RawLudosSnapshot.payload)
+        .where(
+            RawLudosSnapshot.endpoint == "/report/players",
+            RawLudosSnapshot.fetched_at < BLOQUEIO_FIM_PROGRAMA,
+        )
+        .order_by(RawLudosSnapshot.fetched_at.desc())
+        .limit(1)
+    ).scalar_one_or_none() or []
+    return {
+        str(_field(p, "playerId", "id", "player_id", default=""))
+        for p in players if _field(p, "status") != "BLOCKED"
+    } - {""}
+
+
+def _fora_da_contagem(student: Student | None, liberados: set[str]) -> bool:
+    """Equipe nunca conta; BLOCKED só conta se o bloqueio foi o de fim de programa."""
+    if student is None:
+        return False
+    return student.is_staff or (
+        student.account_status == "BLOCKED" and student.external_id not in liberados
+    )
+
+
 def _field(record: dict, *candidates, default=None):
     """Tenta múltiplas chaves possíveis para o mesmo dado."""
     for key in candidates:
@@ -430,6 +469,7 @@ def _process_trilha(
     module_by_student: dict[str, str], grupos_da_trilha: set[str] | None,
     todos_modulos: list[str] | None = None,
     categorias: dict[str, str] | None = None,
+    liberados: set[str] = frozenset(),
 ) -> None:
     """Processa uma trilha (CourseId) inteira: filtra o /report/performance
     pra esse curso, calcula os rollups (geral, módulo, escola/turma) e
@@ -493,9 +533,7 @@ def _process_trilha(
     # de qualquer turma da Secretaria virava "inscrito" até na Pocket.
     for external_id, extra in player_extra.items():
         student_account = students_by_id.get(external_id)
-        if student_account is not None and (
-            student_account.account_status == "BLOCKED" or student_account.is_staff
-        ):
+        if _fora_da_contagem(student_account, liberados):
             continue
         # Sem vínculo de curso conhecido (courses ainda não sincronizado),
         # vale o grupo principal, como antes.
@@ -528,15 +566,14 @@ def _process_trilha(
         if not external_id:
             continue
 
-        # Só exclui aluno BLOQUEADO na Ludos. INACTIVE (nunca logou, mas
+        # Só exclui aluno BLOQUEADO na Ludos (menos o bloqueio de fim de
+        # programa, ver BLOQUEIO_FIM_PROGRAMA). INACTIVE (nunca logou, mas
         # ainda não foi bloqueado) continua contando — ele é "cadastrado
         # mas sem primeiro acesso", não um aluno de semestre encerrado.
         # Conta de professor/gestor (is_staff) também nunca conta como
         # aluno, mesmo tendo algum registro de "performance" na trilha.
         student_account = students_by_id.get(external_id)
-        if student_account is not None and (
-            student_account.account_status == "BLOCKED" or student_account.is_staff
-        ):
+        if _fora_da_contagem(student_account, liberados):
             continue
 
         # Turma (GroupName) e pontuação não vêm no /report/performance — a
@@ -820,6 +857,7 @@ def rebuild_metrics(db: Session) -> None:
             students_by_id[s.external_id] = s
 
     _aplicar_ultimo_acesso(db, students_by_id, login_log)
+    liberados = ids_liberados_antes_do_encerramento(db)
 
     for trilha_id, trilha_nome in TRILHAS.items():
         _process_trilha(
@@ -828,7 +866,7 @@ def rebuild_metrics(db: Session) -> None:
             module_por_aluno_por_trilha.get(trilha_id, {}),
             grupos_por_trilha.get(trilha_id, set()) if grupos_por_trilha is not None else None,
             [nome for _, nome in sorted(module_positions_por_trilha.get(trilha_id, {}).values())],
-            categorias,
+            categorias, liberados,
         )
 
     _limpar_snapshots_antigos(db)
