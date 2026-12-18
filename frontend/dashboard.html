@@ -350,6 +350,7 @@
         <button class="aba-btn" data-pagina="alertas" role="tab" aria-selected="false">3 · Sistema de Alertas</button>
         <button class="aba-btn" data-pagina="metodologia" role="tab" aria-selected="false">4 · Metodologia</button>
         <button class="aba-btn" data-pagina="uso" role="tab" aria-selected="false">5 · Uso da Plataforma</button>
+        <button class="aba-btn" data-pagina="enquetes" role="tab" aria-selected="false">6 · Enquetes T0 × T1</button>
     </nav>
 </header>
 
@@ -805,6 +806,98 @@
                 </div>
             </div>
             <div class="caixa caixa-atencao"><strong>Limites do GA4:</strong> só mede o site (o app de celular não passa pela tag); não identifica o estudante, então não existe lista de usuários nem conclusão de curso aqui; e o histórico começa no dia em que a tag foi instalada — não existe dado de antes.</div>
+        </div>
+    </section>
+
+    <!-- ==================== ABA 6 · ENQUETES T0 × T1 ==================== -->
+    <section class="pagina" id="pg-enquetes">
+        <div class="caixa caixa-nota"><strong>T0</strong> = Formulário Inicial (módulo 1, antes do conteúdo) · <strong>T1</strong> = Formulário Final (fim da trilha). A comparação principal usa só quem respondeu <strong>os dois</strong>, para ver a mudança das mesmas pessoas. Muda com o filtro de trilha lá em cima. <span id="enq-fonte"></span></div>
+        <div class="carregando" id="enq-carregando" hidden>Carregando enquetes…</div>
+        <div class="secao" id="enq-vazio" hidden>
+            <div class="empty-state">Ainda não há resultado de enquetes para esta trilha.</div>
+        </div>
+
+        <div id="enq-conteudo" hidden>
+            <div class="caixa caixa-atencao" id="enq-aviso-base" hidden></div>
+
+            <div class="kpi-grid">
+                <div class="kpi">
+                    <div class="kpi-rotulo">Responderam o T0</div>
+                    <div class="kpi-valor num" id="kpi-enq-t0">--</div>
+                </div>
+                <div class="kpi">
+                    <div class="kpi-rotulo">Responderam o T1</div>
+                    <div class="kpi-valor num" id="kpi-enq-t1">--</div>
+                </div>
+                <div class="kpi">
+                    <div class="kpi-rotulo"><abbr title="Responderam o Formulário Inicial e o Final — base da comparação antes × depois">Responderam os dois</abbr></div>
+                    <div class="kpi-valor num" id="kpi-enq-pares">--</div>
+                </div>
+                <div class="kpi">
+                    <div class="kpi-rotulo"><abbr title="Indicadores em que a % de respostas favoráveis (4 ou 5 na escala) subiu do T0 para o T1, entre quem respondeu os dois">Indicadores que melhoraram</abbr></div>
+                    <div class="kpi-valor num" id="kpi-enq-melhoraram">--</div>
+                </div>
+            </div>
+
+            <div class="secao">
+                <div class="secao-cabecalho">
+                    <h3 class="secao-titulo" style="--accent: var(--teal)">Antes × depois (mesmos estudantes)</h3>
+                    <button class="btn-grafico-pdf" data-canvas="cEnqComparacao" data-titulo="Enquetes T0 x T1 — antes e depois">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 19h16"/></svg>
+                        PDF
+                    </button>
+                </div>
+                <p class="secao-calc">% de respostas favoráveis — "frequentemente/sempre" ou "concordo/concordo totalmente" (4 ou 5 numa escala de 1 a 5) — no T0 e no T1, só entre quem respondeu os dois formulários.</p>
+                <div style="height: 340px"><canvas id="cEnqComparacao" style="max-height: 340px"></canvas></div>
+            </div>
+
+            <div class="secao">
+                <div class="secao-cabecalho">
+                    <h3 class="secao-titulo" style="--accent: var(--purple)">Indicadores em detalhe</h3>
+                </div>
+                <p class="secao-calc">Média de 1 a 5 e % favorável. "Todos do T0" inclui quem respondeu só o formulário inicial — serve de retrato da turma no começo, não de comparação.</p>
+                <div class="table-wrap">
+                    <table id="tabela-enq-indicadores">
+                        <thead><tr><th>Indicador</th><th class="num">Todos do T0</th><th class="num">T0 (pareado)</th><th class="num">T1 (pareado)</th><th class="num">Variação</th><th class="num">Melhoraram · iguais · pioraram</th></tr></thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div>
+                <div class="secao">
+                    <div class="secao-cabecalho">
+                        <h3 class="secao-titulo" style="--accent: var(--orange)">Quanto guarda por mês</h3>
+                    </div>
+                    <p class="secao-calc">Número de estudantes em cada faixa, no T0 e no T1 (quem respondeu os dois).</p>
+                    <canvas id="cEnqGuarda"></canvas>
+                </div>
+                <div class="secao">
+                    <div class="secao-cabecalho">
+                        <h3 class="secao-titulo" style="--accent: var(--pink)">Percepção depois do programa (T1)</h3>
+                    </div>
+                    <p class="secao-calc">Perguntas que só existem no Formulário Final.</p>
+                    <div class="table-wrap">
+                        <table id="tabela-enq-percepcao">
+                            <thead><tr><th>Pergunta</th><th>Respostas</th></tr></thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <div class="secao">
+                <div class="secao-cabecalho">
+                    <h3 class="secao-titulo" style="--accent: var(--navy)">Perfil de quem respondeu o T0</h3>
+                </div>
+                <div class="table-wrap">
+                    <table id="tabela-enq-perfil">
+                        <thead><tr><th>Pergunta</th><th>Respostas</th></tr></thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+                <div class="caixa caixa-nota">Fonte: planilha de enquetes exportada do painel da Ludos (a API não tem endpoint de enquetes). Só entram estudantes da trilha; contas de teste/equipe e estudantes de outra instituição ficam fora. Respostas abertas não aparecem aqui.</div>
+            </div>
         </div>
     </section>
 

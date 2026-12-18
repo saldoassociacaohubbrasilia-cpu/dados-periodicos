@@ -555,6 +555,23 @@ def get_engajamento_semanal(instituicao: str = "todas", trilha: str = TRILHA_PAD
     return {"semanas": semanas}
 
 
+# Enquetes T0 × T1 (Formulário Inicial × Formulário Final). A API da Ludos
+# não tem endpoint de enquetes: o resultado AGREGADO é calculado a partir da
+# planilha exportada do painel da Ludos por
+# scripts/premiacao/enquetes_t0_t1.py --gravar, que grava no
+# raw_ludos_snapshot com este endpoint. Fica no banco (e não num arquivo do
+# repositório, que é público) e só sai por aqui, com login.
+ENDPOINT_ENQUETES = "/enquetes/t0-t1/{trilha}"
+
+
+@router.get("/enquetes-t0-t1")
+def get_enquetes_t0_t1(trilha: str = TRILHA_PADRAO, db: Session = Depends(get_db)):
+    payload = _latest_payload(db, ENDPOINT_ENQUETES.format(trilha=trilha))
+    if not payload:
+        return {"disponivel": False, "trilha_id": trilha}
+    return {"disponivel": True, **payload}
+
+
 @router.post("/sync/run",dependencies=[Depends(require_role("admin", "gestor"))])
 def trigger_manual_sync():
     from app.ingestion.sync_job import run_sync

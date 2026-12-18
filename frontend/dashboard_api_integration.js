@@ -1237,6 +1237,148 @@ function ativarAba(nomePagina) {
     const alvo = document.getElementById('pg-' + nomePagina);
     if (alvo) alvo.classList.add('ativa');
     if (nomePagina === 'uso' && !usoCarregado) carregarUsoPlataforma();
+    if (nomePagina === 'enquetes') carregarEnquetes(lerFiltroSelecionado().trilha);
+}
+
+// --- Aba 6 · Enquetes T0 × T1 ---
+// Resultado AGREGADO do Formulário Inicial (T0) e do Final (T1), calculado a
+// partir da planilha de enquetes exportada da Ludos (a API não tem endpoint
+// de enquetes) por scripts/premiacao/enquetes_t0_t1.py --gravar.
+let chartEnqComparacao = null;
+let chartEnqGuarda = null;
+let enqTrilhaNaTela = null;
+const COR_T0 = '#A7B0C8';
+
+function abaEnquetesAtiva() {
+    return document.getElementById('pg-enquetes')?.classList.contains('ativa');
+}
+
+async function carregarEnquetes(trilhaId) {
+    if (enqTrilhaNaTela === trilhaId) return;
+    const carregando = document.getElementById('enq-carregando');
+    const vazio = document.getElementById('enq-vazio');
+    const conteudo = document.getElementById('enq-conteudo');
+    carregando.hidden = false; vazio.hidden = true; conteudo.hidden = true;
+    document.getElementById('enq-fonte').textContent = '';
+    try {
+        const res = await fetchAutenticado(`${API_BASE}/enquetes-t0-t1?trilha=${encodeURIComponent(trilhaId)}`);
+        if (!res.ok) throw new Error(`Erro na API: ${res.status}`);
+        const dados = await res.json();
+        enqTrilhaNaTela = trilhaId;
+        if (!dados.disponivel) { vazio.hidden = false; return; }
+        conteudo.hidden = false;
+        renderizarEnquetes(dados);
+    } catch (err) {
+        console.error('Falha ao carregar enquetes:', err);
+        vazio.hidden = false;
+    } finally {
+        carregando.hidden = true;
+    }
+}
+
+function fmtVariacao(pp) {
+    if (pp === null || pp === undefined) return '—';
+    const cor = pp > 0 ? 'var(--good)' : (pp < 0 ? '#DC2626' : 'var(--muted)');
+    const sinal = pp > 0 ? '+' : '';
+    return `<span style="color:${cor};font-weight:700">${sinal}${pp.toFixed(0)} p.p.</span>`;
+}
+
+function textoRespostas(item) {
+    return item.respostas
+        .map(r => `${escapeHtml(r.alternativa)}: <strong>${r.n}</strong> (${Math.round(100 * r.n / item.n)}%)`)
+        .join(' · ');
+}
+
+function renderizarEnquetes(d) {
+    const resp = d.respondentes || {};
+    if (d.exportado_em) {
+        const dt = new Date(d.exportado_em);
+        document.getElementById('enq-fonte').textContent =
+            `Planilha exportada em ${dt.toLocaleDateString('pt-BR')} às ${dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.`;
+    }
+    const aviso = document.getElementById('enq-aviso-base');
+    aviso.hidden = (resp.pareados || 0) >= 10;
+    aviso.innerHTML = `<strong>Base pequena:</strong> só ${fmtInt(resp.pareados)} estudante(s) responderam os dois formulários. ` +
+        'As variações mostram tendência, não um resultado estatístico — leia junto com o número de estudantes.';
+
+    const comp = d.comparacao || [];
+    const melhoraram = comp.filter(c => c.pareado.n && c.pareado.t1_favoravel_pct > c.pareado.t0_favoravel_pct).length;
+    setKpi('kpi-enq-t0', fmtInt(resp.t0));
+    setKpi('kpi-enq-t1', fmtInt(resp.t1));
+    setKpi('kpi-enq-pares', fmtInt(resp.pareados));
+    setKpi('kpi-enq-melhoraram', `${melhoraram} de ${comp.length}`);
+
+    // Gráfico principal: % favorável T0 × T1 (pareado)
+    if (chartEnqComparacao) chartEnqComparacao.destroy();
+    chartEnqComparacao = new Chart(document.getElementById('cEnqComparacao'), {
+        type: 'bar',
+        data: {
+            labels: comp.map(c => c.rotulo),
+            datasets: [
+                { label: 'T0 · início', data: comp.map(c => c.pareado.t0_favoravel_pct), backgroundColor: COR_T0, borderRadius: 4, barPercentage: 0.8, categoryPercentage: 0.7 },
+                { label: 'T1 · fim', data: comp.map(c => c.pareado.t1_favoravel_pct), backgroundColor: TEAL, borderRadius: 4, barPercentage: 0.8, categoryPercentage: 0.7 },
+            ],
+        },
+        options: {
+            indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+            scales: { x: { min: 0, max: 100, ticks: { callback: v => v + '%' } }, y: { grid: { display: false } } },
+            plugins: {
+                legend: { position: 'top', align: 'end' },
+                tooltip: {
+                    callbacks: {
+                        label: ctx => {
+                            const c = comp[ctx.dataIndex];
+                            const media = ctx.datasetIndex === 0 ? c.pareado.t0_media : c.pareado.t1_media;
+                            return `${ctx.dataset.label}: ${ctx.parsed.x.toFixed(0)}% favorável · média ${media.toFixed(2).replace('.', ',')} (n=${c.pareado.n})`;
+                        },
+                    },
+                },
+            },
+        },
+    });
+
+    const fav = (bloco) => bloco && bloco.n
+        ? `${bloco.favoravel_pct.toFixed(0)}% · ${bloco.media.toFixed(2).replace('.', ',')} <span style="color:var(--muted)">(n=${bloco.n})</span>`
+        : '—';
+    preencherTabela('tabela-enq-indicadores', comp.map(c => {
+        const p = c.pareado;
+        const t0p = p.n ? `${p.t0_favoravel_pct.toFixed(0)}% · ${p.t0_media.toFixed(2).replace('.', ',')}` : '—';
+        const t1p = p.n ? `${p.t1_favoravel_pct.toFixed(0)}% · ${p.t1_media.toFixed(2).replace('.', ',')}` : '—';
+        return `<tr>
+            <td style="font-weight:600">${escapeHtml(c.rotulo)}</td>
+            <td class="num">${fav(c.t0)}</td>
+            <td class="num">${t0p}</td>
+            <td class="num" style="font-weight:700">${t1p}</td>
+            <td class="num">${p.n ? fmtVariacao(p.t1_favoravel_pct - p.t0_favoravel_pct) : '—'}</td>
+            <td class="num">${p.n ? `${p.melhorou} · ${p.manteve} · ${p.piorou}` : '—'}</td>
+        </tr>`;
+    }), 6, 'Sem perguntas comparáveis.');
+
+    // Quanto guarda por mês (pareado)
+    const g = d.guarda_mes || { categorias: [] };
+    if (chartEnqGuarda) chartEnqGuarda.destroy();
+    chartEnqGuarda = new Chart(document.getElementById('cEnqGuarda'), {
+        type: 'bar',
+        data: {
+            labels: g.categorias,
+            datasets: [
+                { label: 'T0 · início', data: g.pareado_t0, backgroundColor: COR_T0, borderRadius: 4 },
+                { label: 'T1 · fim', data: g.pareado_t1, backgroundColor: TEAL, borderRadius: 4 },
+            ],
+        },
+        options: {
+            responsive: true,
+            scales: { y: { beginAtZero: true, ticks: { precision: 0 } }, x: { grid: { display: false } } },
+            plugins: { legend: { position: 'top', align: 'end' } },
+        },
+    });
+
+    preencherTabela('tabela-enq-percepcao', (d.percepcao_t1 || []).map(item =>
+        `<tr><td style="font-weight:600">${escapeHtml(item.pergunta)}</td><td>${textoRespostas(item)}</td></tr>`
+    ), 2, 'Sem perguntas de percepção.');
+    preencherTabela('tabela-enq-perfil', (d.perfil_t0 || []).map(item =>
+        `<tr><td style="font-weight:600">${escapeHtml(item.pergunta)}</td><td>${textoRespostas(item)}</td></tr>`
+    ), 2, 'Sem perguntas de perfil.');
 }
 
 // Preenche o cabeçalho com quem está logado e liga o botão de sair.
@@ -1350,6 +1492,7 @@ document.addEventListener('DOMContentLoaded', () => {
     selectUnico.addEventListener('change', () => {
         const { trilha, instituicao } = lerFiltroSelecionado();
         carregarDashboard(instituicao, trilha);
+        if (abaEnquetesAtiva()) carregarEnquetes(trilha);
     });
 
     const campoBuscaAlertas = document.getElementById('busca-alertas');
